@@ -1,0 +1,4 @@
+- Wants to be asked for acknowledgement before any critical or impactful change is made to the project; prefers approval-gated edits over autonomous changes. Confidence: 0.75
+- Playwright test suites must follow the Page Object Model: locators live in page objects (pages/*.ts) and spec files contain no raw `page.locator`/`getBy*` calls — asks for specs to be refactored onto POMs rather than patched inline. The same abstraction is expected for integration and API suites (API object model + shared request builders/schema validators instead of inline payloads). Confidence: 0.88
+- Test folders should contain only the scenarios documented in the project's test-prompt spec file (e.g. WEB-001…WEB-005): exploratory/DOM-dump scripts are considered unnecessary and should be deleted, with any documented-but-missing scenario added. Confidence: 0.75
+onfidence: 0.8
