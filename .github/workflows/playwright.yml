@@ -37,5 +37,93 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
 
+      - name: Run Playwright tests
+        env:
+          WEB_APP_URL: ${{ secrets.WEB_APP_URL }}
+          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          VIDA_API_KEY: ${{ secrets.VIDA_API_KEY }}
+          VIDA_ORGANIZATION_ID: "1"
+          VIDA_VEHICLE_MODEL: "280"
+          VIDA_END_USER_PHONE: ${{ secrets.VIDA_END_USER_PHONE }}
+          VIDA_CLIENT_CODE: ${{ secrets.VIDA_CLIENT_CODE }}
+          VIDA_CMS_LOGINID_1: ${{ secrets.VIDA_CMS_LOGINID_1 }}
+          VIDA_CMS_LOGIN_PASSWORD_1: ${{ secrets.VIDA_CMS_LOGIN_PASSWORD_1 }}
+        run: npx playwright test
 
-        
+      - name: Set up Java for Allure
+        if: ${{ !cancelled() }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Generate standalone Allure report
+        if: ${{ !cancelled() }}
+        run: |
+          if ! compgen -G 'allure-results/*-result.json' > /dev/null; then
+            echo "::error::No Allure test results found. Check the allure-playwright reporter and resultsDir."
+            exit 1
+          fi
+          npx --yes --package=allure-commandline@2 -- allure generate allure-results --single-file -o reports/allure-report --clean
+          test -s reports/allure-report/index.html
+
+      - name: Upload reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-reports
+          path: |
+            reports/
+            allure-results/
+            test-results/
+          retention-days: 30
+          if-no-files-found: ignore
+
+      # Gmail SMTP configuration. EMAIL_PASSWORD must be an app password.
+      - name: Email standalone Allure report
+        if: ${{ success() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+        env:
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+        run: |
+          python3 -I - <<'PY'
+          import os
+          import smtplib
+          import ssl
+          from email.message import EmailMessage
+          from pathlib import Path
+
+          env = os.environ
+          missing = [key for key in ("EMAIL_USER", "EMAIL_PASSWORD", "EMAIL_TO")
+                     if not env.get(key, "").strip()]
+          if missing:
+              raise SystemExit("Missing email secrets: " + ", ".join(missing))
+
+          report = Path("reports/allure-report/index.html")
+          build = env["GITHUB_RUN_NUMBER"]
+          url = f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
+          message = EmailMessage()
+          message["From"] = env["EMAIL_USER"]
+          message["To"] = env["EMAIL_TO"]
+          message["Subject"] = f"VIDA CMS | Playwright passed | Build #{build}"
+          message.set_content(
+              f"Playwright passed on {env['GITHUB_REF_NAME']}.\n\n"
+              "Download the attached Allure report and open it in your browser.\n"
+              f"Workflow run and artifacts: {url}\n"
+          )
+          message.add_attachment(report.read_bytes(), maintype="text", subtype="html",
+                                 filename=f"VIDA-CMS-Allure-{build}.html")
+          try:
+              with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60,
+                                    context=ssl.create_default_context()) as smtp:
+                  smtp.login(env["EMAIL_USER"], env["EMAIL_PASSWORD"])
+                  refused = smtp.send_message(message)
+                  if refused:
+                      raise SystemExit("Gmail rejected one or more recipients.")
+          except smtplib.SMTPAuthenticationError:
+              raise SystemExit("Gmail authentication failed. Check EMAIL_USER and the app password.")
+          except OSError as error:
+              raise SystemExit(f"Email failed ({type(error).__name__}). Check SMTP access and attachment size.")
+          print("Gmail accepted the report for delivery.")
+          PY
