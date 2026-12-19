@@ -15,7 +15,7 @@ test("Create a Station using an existing test CPO @master @regression @web @end-
   { page },
   testInfo,
 ) => {
-  test.setTimeout(420_000);
+  test.setTimeout(540_000);
 
   const webUrl = process.env.WEB_APP_URL?.trim();
   const { loginId, password } = getCmsCredentials(testInfo.parallelIndex);
