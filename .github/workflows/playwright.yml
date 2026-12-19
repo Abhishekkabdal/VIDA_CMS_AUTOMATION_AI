@@ -39,6 +39,8 @@ jobs:
 
       - name: Run Playwright tests
         env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: reports/playwright-report
+          PLAYWRIGHT_HTML_OPEN: never
           WEB_APP_URL: ${{ secrets.WEB_APP_URL }}
           API_BASE_URL: ${{ secrets.API_BASE_URL }}
           VIDA_API_KEY: ${{ secrets.VIDA_API_KEY }}
@@ -48,7 +50,26 @@ jobs:
           VIDA_CLIENT_CODE: ${{ secrets.VIDA_CLIENT_CODE }}
           VIDA_CMS_LOGINID_1: ${{ secrets.VIDA_CMS_LOGINID_1 }}
           VIDA_CMS_LOGIN_PASSWORD_1: ${{ secrets.VIDA_CMS_LOGIN_PASSWORD_1 }}
-        run: npx playwright test
+        run: |
+          # Add both reporters for CI without changing the project config or removing custom reporters.
+          cat > playwright.email.config.ts <<'TS'
+          import base from './playwright.config';
+
+          const existing = typeof base.reporter === 'string'
+            ? [[base.reporter]] : (base.reporter ?? [['list']]);
+          const options = (name: string) =>
+            existing.find(([id]) => id === name)?.[1] ?? {};
+
+          export default {
+            ...base,
+            reporter: [
+              ...existing.filter(([id]) => id !== 'html' && id !== 'allure-playwright'),
+              ['html', { ...options('html'), outputFolder: 'reports/playwright-report', open: 'never' }],
+              ['allure-playwright', { ...options('allure-playwright'), resultsDir: 'allure-results' }],
+            ],
+          };
+          TS
+          npx playwright test --config=playwright.email.config.ts
 
       - name: Set up Java for Allure
         if: ${{ !cancelled() }}
@@ -80,7 +101,7 @@ jobs:
           if-no-files-found: ignore
 
       # Gmail SMTP configuration. EMAIL_PASSWORD must be an app password.
-      - name: Email standalone Allure report
+      - name: Email Playwright and Allure HTML reports
         if: ${{ success() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
         env:
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
@@ -100,7 +121,13 @@ jobs:
           if missing:
               raise SystemExit("Missing email secrets: " + ", ".join(missing))
 
-          report = Path("reports/allure-report/index.html")
+          reports = {
+              "Allure": Path("reports/allure-report/index.html"),
+              "Playwright": Path("reports/playwright-report/index.html"),
+          }
+          for path in reports.values():
+              if not path.is_file() or not path.stat().st_size:
+                  raise SystemExit(f"Missing or empty {path}. Check the html and allure-playwright reporters in playwright.config.ts.")
           build = env["GITHUB_RUN_NUMBER"]
           url = f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
           message = EmailMessage()
@@ -109,11 +136,12 @@ jobs:
           message["Subject"] = f"VIDA CMS | Playwright passed | Build #{build}"
           message.set_content(
               f"Playwright passed on {env['GITHUB_REF_NAME']}.\n\n"
-              "Download the attached Allure report and open it in your browser.\n"
+              "Download the Allure and Playwright HTML reports and open them in a browser. For screenshots, videos or traces, download the full workflow artifact.\n"
               f"Workflow run and artifacts: {url}\n"
           )
-          message.add_attachment(report.read_bytes(), maintype="text", subtype="html",
-                                 filename=f"VIDA-CMS-Allure-{build}.html")
+          for name, path in reports.items():
+              message.add_attachment(path.read_bytes(), maintype="text", subtype="html",
+                                     filename=f"VIDA-CMS-{name}-{build}.html")
           try:
               with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60,
                                     context=ssl.create_default_context()) as smtp:
@@ -125,5 +153,5 @@ jobs:
               raise SystemExit("Gmail authentication failed. Check EMAIL_USER and the app password.")
           except OSError as error:
               raise SystemExit(f"Email failed ({type(error).__name__}). Check SMTP access and attachment size.")
-          print("Gmail accepted the report for delivery.")
+          print("Gmail accepted both reports for delivery.")
           PY
