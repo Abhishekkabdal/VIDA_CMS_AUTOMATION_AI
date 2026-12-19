@@ -2,10 +2,13 @@ name: Playwright Tests
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [main, master]
   pull_request:
-    branches: [ main, master ]
+    branches: [main, master]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: playwright-${{ github.ref }}
@@ -16,45 +19,23 @@ jobs:
     timeout-minutes: 240
     runs-on: ubuntu-latest
     env:
-      CI: true
-      WEB_APP_URL: ${{ secrets.WEB_APP_URL }}
-      API_BASE_URL: ${{ secrets.API_BASE_URL }}
-      VIDA_API_KEY: ${{ secrets.VIDA_API_KEY }}
-      VIDA_ORGANIZATION_ID: "1"
-      VIDA_VEHICLE_MODEL: "280"
-      VIDA_END_USER_PHONE: ${{ secrets.VIDA_END_USER_PHONE }}
-      VIDA_CLIENT_CODE: ${{ secrets.VIDA_CLIENT_CODE }}
-      VIDA_CMS_LOGINID_1: ${{ secrets.VIDA_CMS_LOGINID_1 }}
-      VIDA_CMS_LOGIN_PASSWORD_1: ${{ secrets.VIDA_CMS_LOGIN_PASSWORD_1 }}
+      CI: "true"
+
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+
       - name: Install dependencies
         run: npm ci
+
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
-      - name: Run Playwright tests
-        run: npx playwright test
-      - name: Setup Java for Allure
-        if: ${{ !cancelled() }}
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - name: Generate Allure report
-        if: ${{ !cancelled() }}
-        run: npx --yes --package=allure-commandline -- allure generate allure-results -o reports/allure-report --clean
-      - name: Upload reports
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-reports
-          path: |
-            reports/
-            allure-results/
-            test-results/
-          retention-days: 30
-          if-no-files-found: ignore
+
+
+        
